@@ -1,0 +1,42 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Foodly — Docker Compose
+# ─────────────────────────────────────────────────────────────────────────────
+# `docker compose up --build` builds both images and runs them together on a
+# private network. Open http://localhost:8080.
+#
+#   web  (Nginx)   :8080 on your host  → serves the React build, proxies /api → api
+#   api  (Express) private :4000       → not exposed to the host; only `web` reaches it
+#   db-data volume                     → keeps the SQLite file across restarts
+
+services:
+  api:
+    build:
+      context: . # repo root, because of npm workspaces (@foodly/shared)
+      dockerfile: server/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      # SQLite lives on the volume mounted at /data — NOT inside the container.
+      DB_PATH: /data/foodly.db
+      # Secrets/config come from your shell or an .env file next to this compose
+      # file. Defaults are provided so it runs out of the box for learning.
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+    volumes:
+      - db-data:/data
+    restart: unless-stopped
+    # No `ports:` here on purpose — the API stays private on the Docker network.
+
+  web:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    ports:
+      - "8080:80" # host:container — visit http://localhost:8080
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  db-data: # named volume; survives `down`, wiped by `down -v`

@@ -1,0 +1,32 @@
+# Keep the build context small, fast, and clean.
+# (Anything listed here is NOT sent to the Docker daemon / copied into images.)
+
+# Installed deps — we run a fresh `npm ci` INSIDE the image so the native
+# better-sqlite3 binary matches the container's OS, not your host's.
+node_modules
+**/node_modules
+
+# Build outputs — regenerated inside the image.
+dist
+**/dist
+
+# The local SQLite database — data belongs on a volume, never baked into an image.
+*.db
+*.db-shm
+*.db-wal
+**/*.db
+**/*.db-shm
+**/*.db-wal
+
+# Local env files / secrets — injected at runtime via compose instead.
+.env
+**/.env
+
+# VCS & editor noise.
+.git
+.gitignore
+.claude
+.DS_Store
+
+# Docs aren't needed at runtime.
+*.md

@@ -1,0 +1,57 @@
+# ───────────────────────────────────────────────────────────────────────────
+# SCHEDULED / CRON WORKFLOW
+# Runs on a timer (not on code changes) to catch problems while you sleep:
+#   1. re-runs the full integration smoke test (catches flaky/rotted behavior)
+#   2. pings TheMealDB — our upstream data source — so we notice if it's down.
+#
+# `on.schedule.cron` uses standard 5-field cron in **UTC**:
+#       ┌── minute (0-59)
+#       │ ┌── hour (0-23, UTC!)
+#       │ │ ┌── day of month
+#       │ │ │ ┌── month
+#       │ │ │ │ ┌── day of week (0-6, Sun=0)
+#       17 2 * * *   →  every day at 02:17 UTC
+# Tip: pick an odd minute (not :00) — GitHub delays jobs scheduled on the hour
+# because everyone piles on then. You can also trigger it by hand (dispatch).
+# ───────────────────────────────────────────────────────────────────────────
+name: Nightly Checks
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # daily at 02:17 UTC
+  workflow_dispatch: {} # manual "Run workflow" button for testing the schedule
+
+jobs:
+  nightly:
+    name: Nightly smoke + upstream check
+    runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:latest
+        ports:
+          - 8000:8000
+    env:
+      DYNAMODB_ENDPOINT: http://localhost:8000
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      JWT_SECRET: ci-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          cache: npm
+      - run: npm ci
+
+      - name: Check TheMealDB is reachable
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" "https://www.themealdb.com/api/json/v1/1/search.php?s=Arrabiata")
+          echo "TheMealDB responded with HTTP $code"
+          test "$code" = "200"
+
+      - name: Create tables + run smoke test
+        run: |
+          npm run ddb:tables
+          npm run start -w server &
+          npm run test:smoke

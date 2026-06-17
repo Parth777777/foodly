@@ -1,0 +1,266 @@
+service: foodly
+frameworkVersion: "3"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Foodly on AWS: one Lambda runs the whole Express API (via serverless-express),
+# fronted by an HTTP API Gateway. CloudFront serves the React build from S3 and
+# routes /api/* to the API on the SAME origin (so the client keeps calling /api
+# and there's no CORS). Seven DynamoDB tables hold the data.
+# Deploy:  npm run deploy            (builds client, then `serverless deploy`)
+# Remove:  npx serverless remove
+# ─────────────────────────────────────────────────────────────────────────────
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  region: ${opt:region, 'ap-south-1'}
+  stage: ${opt:stage, 'dev'}
+  memorySize: 256
+  timeout: 29
+  environment:
+    NODE_ENV: production
+    JWT_SECRET: ${env:JWT_SECRET, 'dev-secret-change-me'}
+    JWT_EXPIRES_IN: ${env:JWT_EXPIRES_IN, '7d'}
+    ADMIN_EMAILS: ${env:ADMIN_EMAILS, ''}
+    USERS_TABLE: ${self:custom.tables.users}
+    FAVORITES_TABLE: ${self:custom.tables.favorites}
+    REVIEWS_TABLE: ${self:custom.tables.reviews}
+    RECIPES_TABLE: ${self:custom.tables.recipes}
+    ORDERS_TABLE: ${self:custom.tables.orders}
+    PANTRY_TABLE: ${self:custom.tables.pantry}
+    OVERRIDES_TABLE: ${self:custom.tables.overrides}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:Scan
+            - dynamodb:BatchGetItem
+          Resource:
+            - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${self:service}-${self:provider.stage}-*"
+            - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${self:service}-${self:provider.stage}-*/index/*"
+
+functions:
+  api:
+    handler: server/src/lambda.handler
+    events:
+      - httpApi: "*" # send ANY method / ANY path to Express (proxy integration)
+
+plugins:
+  - serverless-esbuild
+  - serverless-s3-sync
+  - serverless-offline
+
+custom:
+  webBucket: ${self:service}-${self:provider.stage}-web-${aws:accountId}
+  tables:
+    users: ${self:service}-${self:provider.stage}-users
+    favorites: ${self:service}-${self:provider.stage}-favorites
+    reviews: ${self:service}-${self:provider.stage}-reviews
+    recipes: ${self:service}-${self:provider.stage}-recipes
+    orders: ${self:service}-${self:provider.stage}-orders
+    pantry: ${self:service}-${self:provider.stage}-pantry
+    overrides: ${self:service}-${self:provider.stage}-overrides
+  esbuild:
+    bundle: true
+    minify: false
+    target: node20
+    platform: node
+    format: cjs
+    # The Lambda runtime already ships the AWS SDK v3; don't bundle it.
+    # better-sqlite3 is the old local data layer — never used in Lambda.
+    external:
+      - "@aws-sdk/*"
+      - better-sqlite3
+    # Resolve the @shared/* path alias used by the server code.
+    alias:
+      "@shared/schemas": ./shared/schemas.ts
+  s3Sync:
+    - bucketName: ${self:custom.webBucket}
+      localDir: client/dist
+
+resources:
+  Resources:
+    # ── DynamoDB tables (on-demand billing = pay per request) ────────────────
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.users}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: id, AttributeType: S }
+          - { AttributeName: email, AttributeType: S }
+        KeySchema:
+          - { AttributeName: id, KeyType: HASH }
+        GlobalSecondaryIndexes:
+          - IndexName: EmailIndex
+            KeySchema:
+              - { AttributeName: email, KeyType: HASH }
+            Projection: { ProjectionType: ALL }
+
+    FavoritesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.favorites}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: userId, AttributeType: S }
+          - { AttributeName: mealId, AttributeType: S }
+        KeySchema:
+          - { AttributeName: userId, KeyType: HASH }
+          - { AttributeName: mealId, KeyType: RANGE }
+
+    ReviewsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.reviews}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: mealId, AttributeType: S }
+          - { AttributeName: userId, AttributeType: S }
+        KeySchema:
+          - { AttributeName: mealId, KeyType: HASH }
+          - { AttributeName: userId, KeyType: RANGE }
+
+    RecipesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.recipes}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: id, AttributeType: S }
+          - { AttributeName: userId, AttributeType: S }
+          - { AttributeName: createdAt, AttributeType: S }
+        KeySchema:
+          - { AttributeName: id, KeyType: HASH }
+        GlobalSecondaryIndexes:
+          - IndexName: UserIndex
+            KeySchema:
+              - { AttributeName: userId, KeyType: HASH }
+              - { AttributeName: createdAt, KeyType: RANGE }
+            Projection: { ProjectionType: ALL }
+
+    OrdersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.orders}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: id, AttributeType: S }
+          - { AttributeName: userId, AttributeType: S }
+          - { AttributeName: createdAt, AttributeType: S }
+        KeySchema:
+          - { AttributeName: id, KeyType: HASH }
+        GlobalSecondaryIndexes:
+          - IndexName: UserIndex
+            KeySchema:
+              - { AttributeName: userId, KeyType: HASH }
+              - { AttributeName: createdAt, KeyType: RANGE }
+            Projection: { ProjectionType: ALL }
+
+    PantryTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.pantry}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: userId, AttributeType: S }
+          - { AttributeName: ingredient, AttributeType: S }
+        KeySchema:
+          - { AttributeName: userId, KeyType: HASH }
+          - { AttributeName: ingredient, KeyType: RANGE }
+
+    OverridesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.tables.overrides}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - { AttributeName: mealId, AttributeType: S }
+        KeySchema:
+          - { AttributeName: mealId, KeyType: HASH }
+
+    # ── S3 bucket for the React build (kept private; CloudFront reads via OAI) ─
+    WebBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:custom.webBucket}
+
+    WebOriginAccessIdentity:
+      Type: AWS::CloudFront::CloudFrontOriginAccessIdentity
+      Properties:
+        CloudFrontOriginAccessIdentityConfig:
+          Comment: foodly-${self:provider.stage}
+
+    WebBucketPolicy:
+      Type: AWS::S3::BucketPolicy
+      Properties:
+        Bucket: !Ref WebBucket
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                CanonicalUser: !GetAtt WebOriginAccessIdentity.S3CanonicalUserId
+              Action: s3:GetObject
+              Resource: !Sub "${WebBucket.Arn}/*"
+
+    # SPA routing: rewrite extension-less paths (e.g. /cookbook) to /index.html.
+    # Runs ONLY on the default (S3) behavior, so /api/* is untouched.
+    SpaFunction:
+      Type: AWS::CloudFront::Function
+      Properties:
+        Name: foodly-${self:provider.stage}-spa
+        AutoPublish: true
+        FunctionConfig:
+          Comment: SPA rewrite
+          Runtime: cloudfront-js-2.0
+        FunctionCode: |
+          function handler(event) {
+            var req = event.request;
+            if (req.uri.indexOf('.') === -1) { req.uri = '/index.html'; }
+            return req;
+          }
+
+    Distribution:
+      Type: AWS::CloudFront::Distribution
+      Properties:
+        DistributionConfig:
+          Enabled: true
+          DefaultRootObject: index.html
+          Origins:
+            - Id: s3-web
+              DomainName: !GetAtt WebBucket.RegionalDomainName
+              S3OriginConfig:
+                OriginAccessIdentity: !Sub "origin-access-identity/cloudfront/${WebOriginAccessIdentity}"
+            - Id: api-gw
+              DomainName: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+              CustomOriginConfig:
+                OriginProtocolPolicy: https-only
+                OriginSSLProtocols: [TLSv1.2]
+          DefaultCacheBehavior:
+            TargetOriginId: s3-web
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS]
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt SpaFunction.FunctionMetadata.FunctionARN
+          CacheBehaviors:
+            - PathPattern: /api/*
+              TargetOriginId: api-gw
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+              OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+
+  Outputs:
+    CloudFrontURL:
+      Description: Public URL for Foodly
+      Value: !Sub "https://${Distribution.DomainName}"
+    ApiId:
+      Value: !Ref HttpApi

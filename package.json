@@ -1,0 +1,37 @@
+{
+  "name": "foodly",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Foodly - a learn-by-building CRUD app (React + Express + SQLite + JWT)",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c green,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev:server": "npm run dev -w server",
+    "dev:client": "npm run dev -w client",
+    "build": "npm run build -w client",
+    "start": "npm run start -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
+    "test:smoke": "npm run test:smoke -w server",
+    "deploy": "npm run build -w client && serverless deploy",
+    "offline": "serverless offline",
+    "ddb:up": "docker run -d --name foodly-ddb -p 8000:8000 amazon/dynamodb-local -jar DynamoDBLocal.jar -sharedDb",
+    "ddb:down": "docker rm -f foodly-ddb",
+    "ddb:tables": "npm run ddb:tables -w server",
+    "local:setup": "npm run ddb:up && sleep 4 && npm run ddb:tables"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "esbuild": "^0.23.0",
+    "serverless": "^3.39.0",
+    "serverless-esbuild": "^1.52.1",
+    "serverless-offline": "^13.6.0",
+    "serverless-s3-sync": "^3.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
